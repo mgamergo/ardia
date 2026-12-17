@@ -19,6 +19,7 @@ use crate::msg::{MenuTarget, Msg};
 use crate::primitives::a11y::Accessible;
 use crate::primitives::controls::{IconButton, progress_ring, tooltip};
 use crate::primitives::icons::{Icon, icon};
+use crate::window::caption_buttons::{corner_over_peek, strip_slot_empty};
 use crate::window::chrome::Chrome;
 use crate::window::page_overlays::HistoryDirection;
 
@@ -106,7 +107,8 @@ fn header_menu_room(c: &Chrome) -> f32 {
 
 fn header_actions_crowded(c: &Chrome) -> bool {
     let overhang = dia_leading_overhang(c);
-    if overhang <= 0.0 || c.layout.strip.is_some() {
+    let corner_room = corner_over_peek(c.layout).map_or(0.0, |[room, _]| room);
+    if overhang.max(corner_room) <= 0.0 || c.layout.strip.is_some() {
         return false;
     }
     let update = crate::sidebar::update_button::width(c, crate::sidebar::update_button::Fit::Icon);
@@ -115,12 +117,25 @@ fn header_actions_crowded(c: &Chrome) -> bool {
     } else {
         0.0
     };
+    let icon = if corner_room > 0.0 && indicator_wanted(c) {
+        INDICATOR_ICON_WIDTH + DOWNLOADS_GAP
+    } else {
+        0.0
+    };
     let gap = if update > 0.0 && downloads > 0.0 {
         crate::sidebar::update_button::GAP
     } else {
         0.0
     };
-    INDICATOR_X + overhang + update + gap + downloads + header_menu_room(c) + HEADER_RIGHT
+    INDICATOR_X
+        + overhang
+        + icon
+        + update
+        + gap
+        + downloads
+        + header_menu_room(c)
+        + HEADER_RIGHT
+        + corner_room
         > c.layout.sidebar_width + 0.01
 }
 
@@ -177,6 +192,9 @@ fn dia_leading_overhang(c: &Chrome) -> f32 {
             return 0.0;
         }
         return (mac_lights_end() - INDICATOR_X).max(0.0);
+    }
+    if corner_over_peek(c.layout).is_some() && strip_slot_empty(Platform::Linux, window_frame(c)) {
+        return sidebar::INSET - INDICATOR_X;
     }
     crate::window::caption_buttons::leading_overhang(
         crate::window::caption_buttons::platform(),
@@ -937,12 +955,14 @@ pub fn header(c: &Chrome) -> AnyElement {
     } else {
         dia_leading_overhang(c)
     };
+    let [corner_room, row_y] = corner_over_peek(c.layout).unwrap_or_else(|| [0.0, lights_y(c)]);
     let buttons_room = if centred {
         centred_indicator_room(c.layout.sidebar_width, downloads_here)
     } else {
         indicator_room(c.layout.sidebar_width, downloads_here)
     } - menu_room
-        - overhang;
+        - overhang
+        - corner_room;
     let fit = crate::sidebar::update_button::fit_for(
         buttons_room,
         sides * update_slot(crate::sidebar::update_button::Fit::Label),
@@ -969,8 +989,8 @@ pub fn header(c: &Chrome) -> AnyElement {
         INDICATOR_X + overhang
     };
     base.pl(px(leading))
-        .pr(px(HEADER_RIGHT))
-        .pt(px(lights_y(c) - INDICATOR_HEIGHT / 2.0))
+        .pr(px(HEADER_RIGHT + corner_room))
+        .pt(px(row_y - INDICATOR_HEIGHT / 2.0))
         .flex()
         .items_start()
         .when(centred, |this| this.child(div().flex_1()))

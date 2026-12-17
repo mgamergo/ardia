@@ -1022,6 +1022,22 @@ pub fn corner_left(
     (count > 0).then(|| corner_first(corner, count)[0] - corner_metrics().button / 2.0)
 }
 
+pub fn corner_over_peek(layout: &crate::window::layout::ChromeLayout) -> Option<[f32; 2]> {
+    if !layout.trailing || layout.sidebar.is_some() || layout.peek.is_none() {
+        return None;
+    }
+    let settled = placement(platform(), Spot::DiaSidebar, false, layout.window_frame).corner;
+    let [right, y] = layout.caption_corner?;
+    let peek = layout.resting_peek();
+    let covers_name = right - CORNER_INSET > peek.x + crate::sidebar::header::INDICATOR_X;
+    (covers_name && !settled.is_empty()).then(|| {
+        [
+            peek.right() - right + corner_room(settled.len()),
+            y - peek.y,
+        ]
+    })
+}
+
 pub const CAPTION_COUNT: usize = 3;
 
 pub fn corner_floor() -> f32 {
@@ -2550,6 +2566,43 @@ mod tests {
                 assert!(plate.right() <= layout.card.right(), "{kind:?}: {plate:?}");
             }
         }
+    }
+
+    #[test]
+    fn only_linux_corner_buttons_over_a_peeking_right_sidebar_take_header_room() {
+        use crate::window::layout::{LayoutInput, chrome_layout};
+        let layout = |peek| {
+            chrome_layout(LayoutInput {
+                trailing: true,
+                dock: 0.0,
+                peek,
+                ..input_of(ardia_state::model::EffectiveLayout::Sidebar)
+            })
+        };
+        let _pinned = Pinned::on(Platform::Windows);
+        for peek in [0.1, 0.5, 1.0] {
+            assert_eq!(corner_over_peek(&layout(peek)), None, "Windows, {peek}");
+        }
+        draw_as(Some(Platform::Linux));
+        set_style(WindowButtons::Native);
+        lay_out_as(Some(Some(WindowButtonLayout {
+            left: [Some(WindowButton::Close), None, None],
+            right: [
+                Some(WindowButton::Minimize),
+                Some(WindowButton::Maximize),
+                None,
+            ],
+        })));
+        assert_eq!(corner_over_peek(&layout(0.0)), None, "no peek");
+        let settled = corner_over_peek(&layout(1.0));
+        assert!(settled.is_some());
+        assert_eq!(corner_over_peek(&layout(0.1)), settled, "mid-slide");
+        let downloads = crate::popovers::downloads::button_rect_in(&layout(1.0), false, false)
+            .expect("the header button");
+        assert!(downloads.right() <= corner_left(&layout(1.0), Platform::Linux).expect("a corner"));
+        let mut beside_panel = layout(1.0);
+        beside_panel.reserve_side_panel_room(369.0);
+        assert_eq!(corner_over_peek(&beside_panel), None, "side panel open");
     }
 
     #[test]
